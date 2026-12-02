@@ -1,5 +1,5 @@
-#include "semantic_checker.h"
-#include "../ast.h"
+#include "semantic/semantic_checker.h"
+#include "ast.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -19,9 +19,7 @@ using ast::ASTNodeType;
 using ast::ExprNode;
 using ast::TypeNode;
 
-TypePtr recoveryType() {
-  return Type::makeNever();
-}
+TypePtr recoveryType() { return Type::makeNever(); }
 
 const ExprNode *asExpr(const ASTNode *node) {
   return dynamic_cast<const ExprNode *>(node);
@@ -350,6 +348,11 @@ bool SemanticChecker::check(const ast::CrateNode &crate) {
   context_.reset();
   expressionTypes_.clear();
   expressionDiverges_.clear();
+  pathSymbols_.clear();
+  letVariables_.clear();
+  functionSymbols_.clear();
+  parameterBindings_.clear();
+  callTargets_.clear();
   constantStates_.clear();
   currentScope_ = &context_.globalScope();
   currentFunction_ = nullptr;
@@ -624,6 +627,7 @@ void SemanticChecker::checkFunction(const ast::FnItemNode &function) {
   currentScope_ = &context_.globalScope();
 
   enterScope();
+  std::vector<VariableSymbol *> bindings;
 
   // Install `self` if this is a method
   if (symbol->ownerStruct != nullptr &&
@@ -652,6 +656,7 @@ void SemanticChecker::checkFunction(const ast::FnItemNode &function) {
     if (!currentScope_->defineVariable(selfSymbol)) {
       error("duplicate `self` binding in method `" + function.name + "`");
     }
+    bindings.push_back(selfSymbol);
   }
 
   std::size_t normalParameterIndex = 0;
@@ -671,7 +676,9 @@ void SemanticChecker::checkFunction(const ast::FnItemNode &function) {
       error("duplicate parameter `" + info.name + "` in function `" +
             function.name + "`");
     }
+    bindings.push_back(parameterSymbol);
   }
+  parameterBindings_[&function] = std::move(bindings);
 
   const ExprNode *body = asExpr(function.body.get());
 
@@ -724,7 +731,9 @@ void SemanticChecker::checkConst(const ast::ConstItemNode &constant) {
     return;
   }
   validateConstant(*symbol);
-  TypePtr actual = checkExpr(*value, symbol->type);
+    TypePtr actual = expressionType(*value);
+  if (!actual)
+    actual = checkExpr(*value, symbol->type);
   if (actual && symbol->type && !canCoerce(actual, symbol->type)) {
     error("const `" + constant.name + "` has type `" + typeToString(actual) +
           "`, expected `" + typeToString(symbol->type) + "`");
@@ -825,6 +834,7 @@ void SemanticChecker::checkLetStmt(const ast::LetStmtNode &stmt) {
 
   // 加入当前作用域
   currentScope_->defineVariable(symbol, true);
+  letVariables_[&stmt] = symbol;
 }
 
 void SemanticChecker::checkExprStmt(const ast::ExprStmtNode &stmt) {
@@ -895,6 +905,7 @@ TypePtr SemanticChecker::checkExprImpl(const ast::ExprNode &expr,
       error("undefined value `" + pathText(path) + "`");
       return recoveryType();
     }
+    pathSymbols_[&path] = symbol;
     if (symbol->kind == SymbolKind::Variable) {
       return static_cast<VariableSymbol *>(symbol)->type;
     }
@@ -1416,6 +1427,7 @@ TypePtr SemanticChecker::checkExprImpl(const ast::ExprNode &expr,
         fn = static_cast<FunctionSymbol *>(symbol);
     }
     if (fn) {
+      callTargets_[&call] = fn;
       result = fn->returnType;
       if (fn->isMethod()) {
         TypePtr receiver = Type::makeStruct(fn->ownerStruct);
@@ -1697,7 +1709,8 @@ TypePtr SemanticChecker::checkExprImpl(const ast::ExprNode &expr,
     context.expectedType = expected;
     loopStack_.push_back(std::move(context));
 
-    // Rx spec: the body block of loop has expected type (), independently of the expected type of the loop expression itself.
+    // Rx spec: the body block of loop has expected type (), independently of
+    // the expected type of the loop expression itself.
     TypePtr bodyType = checkExpr(*body, Type::makeUnit());
     if (bodyType && !canCoerce(bodyType, Type::makeUnit())) {
       error("loop body must have type `()`, found `" + typeToString(bodyType) +
@@ -2006,23 +2019,28 @@ SemanticChecker::declareFunction(const ast::FnItemNode &function,
                                     parameter.isMutable);
   }
 
+  bool registered = false;
   if (owner != nullptr) {
-    if (!owner->defineAssociatedValue(symbol)) {
+    registered = owner->defineAssociatedValue(symbol);
+    if (!registered) {
       error("duplicate associated value `" + function.name + "` in struct `" +
             owner->name + "`");
     }
   } else {
     Scope &global = context_.globalScope();
-
-    if (!global.defineValue(symbol)) {
+    registered = global.defineValue(symbol);
+    if (!registered) {
       error("duplicate value definition `" + function.name + "`");
     }
+  }
+
+  if (registered) {
+    functionSymbols_[&function] = symbol;
   }
 
   currentStruct_ = oldStruct;
   return symbol;
 }
-
 
 // Loop checking
 // 当前 break/continue 应该作用于哪个循环
@@ -2100,7 +2118,8 @@ void SemanticChecker::error(const std::string &message) {
   errors_.push_back(message);
 }
 
-SemanticChecker::PlaceInfo SemanticChecker::dereferencePlace(PlaceInfo p) {
+SemanticChecker::PlaceInfo
+SemanticChecker::dereferencePlace(PlaceInfo p) const {
   if (!p.type)
     return {};
   if (p.type->isReference()) {
@@ -2114,13 +2133,15 @@ SemanticChecker::PlaceInfo SemanticChecker::dereferencePlace(PlaceInfo p) {
   return p;
 }
 
-SemanticChecker::PlaceInfo SemanticChecker::placeInfo(const ExprNode &expr) {
-  auto found = expressionTypes_.find(&expr);
-  TypePtr type = found == expressionTypes_.end() ? nullptr : found->second;
+SemanticChecker::PlaceInfo
+SemanticChecker::placeInfo(const ExprNode &expr) const {
+  TypePtr type = expressionType(expr);
   switch (expr.kind) {
   case ASTNodeType::PathExpr: {
     const auto &path = static_cast<const ast::PathExprNode &>(expr);
-    Symbol *s = lookupPathSymbol(path, currentScope_, currentStruct_);
+    Symbol *s = pathSymbol(path);
+    if (s == nullptr && currentScope_ != nullptr)
+      s = lookupPathSymbol(path, currentScope_, currentStruct_);
     if (s && s->kind == SymbolKind::Variable)
       return {type, true, static_cast<VariableSymbol *>(s)->isMutable, false};
     return {type, false, s && s->kind == SymbolKind::Const, false};
@@ -2143,7 +2164,7 @@ SemanticChecker::PlaceInfo SemanticChecker::placeInfo(const ExprNode &expr) {
     PlaceInfo p = placeInfo(*base);
     while (p.type && (p.type->isReference() || p.type->isBox()))
       p = dereferencePlace(p);
-   
+
     if (expr.kind == ASTNodeType::IndexExpr && p.type && p.type->isVec())
       p.shared |= !p.mutableAccess;
     p.type = type;
@@ -2157,7 +2178,8 @@ SemanticChecker::PlaceInfo SemanticChecker::placeInfo(const ExprNode &expr) {
 }
 
 // 判断一个表达式是否可以被当作可修改的存储位置
-bool SemanticChecker::mutablePlace(const ExprNode &expr, bool allowTemporary) {
+bool SemanticChecker::mutablePlace(const ExprNode &expr,
+                                   bool allowTemporary) const {
   PlaceInfo p = placeInfo(expr);
   return (p.place || allowTemporary) && p.mutableAccess && !p.shared;
 }
@@ -2358,6 +2380,48 @@ bool SemanticChecker::divergesNode(const ASTNode *node) const {
   return it != expressionDiverges_.end() && it->second;
 }
 
+TypePtr
+SemanticChecker::expressionType(const ast::ExprNode &expr) const noexcept {
+  auto found = expressionTypes_.find(&expr);
+  return found == expressionTypes_.end() ? nullptr : found->second;
+}
+
+bool SemanticChecker::expressionDiverges(
+    const ast::ExprNode &expr) const noexcept {
+  auto found = expressionDiverges_.find(&expr);
+  return found != expressionDiverges_.end() && found->second;
+}
+
+Symbol *
+SemanticChecker::pathSymbol(const ast::PathExprNode &path) const noexcept {
+  auto found = pathSymbols_.find(&path);
+  return found == pathSymbols_.end() ? nullptr : found->second;
+}
+
+VariableSymbol *
+SemanticChecker::letVariable(const ast::LetStmtNode &stmt) const noexcept {
+  auto found = letVariables_.find(&stmt);
+  return found == letVariables_.end() ? nullptr : found->second;
+}
+
+FunctionSymbol *
+SemanticChecker::functionSymbol(const ast::FnItemNode &fn) const noexcept {
+  auto found = functionSymbols_.find(&fn);
+  return found == functionSymbols_.end() ? nullptr : found->second;
+}
+
+const std::vector<VariableSymbol *> *
+SemanticChecker::parameterBindings(const ast::FnItemNode &fn) const noexcept {
+  auto found = parameterBindings_.find(&fn);
+  return found == parameterBindings_.end() ? nullptr : &found->second;
+}
+
+FunctionSymbol *
+SemanticChecker::callTarget(const ast::CallExprNode &call) const noexcept {
+  auto found = callTargets_.find(&call);
+  return found == callTargets_.end() ? nullptr : found->second;
+}
+
 bool SemanticChecker::computeDivergence(const ExprNode &expr,
                                         const TypePtr &type) const {
   if (type && type->isNever())
@@ -2426,6 +2490,11 @@ bool SemanticChecker::computeDivergence(const ExprNode &expr,
     return any(static_cast<const ast::ArrayExprNode &>(expr).elements);
   case ASTNodeType::ArrayRepeat:
     return d(static_cast<const ast::ArrayRepeatNode &>(expr).element);
+  case ASTNodeType::StructExpr: {
+    const auto &structure = static_cast<const ast::StructExprNode &>(expr);
+    return std::any_of(structure.fields.begin(), structure.fields.end(),
+                       [&](const auto &field) { return d(field.expr); });
+  }
   default:
     return false;
   }

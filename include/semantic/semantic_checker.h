@@ -1,5 +1,6 @@
 #pragma once
 #include "context.h"
+#include "symbol.h"
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -20,6 +21,8 @@ class LetStmtNode;
 class ExprStmtNode;
 class ExprNode;
 class TypeNode;
+class PathExprNode;
+class CallExprNode;
 struct PathSegment;
 } // namespace rx::ast
 
@@ -30,6 +33,13 @@ private:
   // AST expression -> Semantic type
   std::unordered_map<const ast::ExprNode *, TypePtr> expressionTypes_;
   std::unordered_map<const ast::ExprNode *, bool> expressionDiverges_;
+  std::unordered_map<const ast::PathExprNode *, Symbol *> pathSymbols_;
+  std::unordered_map<const ast::LetStmtNode *, VariableSymbol *> letVariables_;
+  std::unordered_map<const ast::FnItemNode *, FunctionSymbol *>
+      functionSymbols_;
+  std::unordered_map<const ast::FnItemNode *, std::vector<VariableSymbol *>>
+      parameterBindings_;
+  std::unordered_map<const ast::CallExprNode *, FunctionSymbol *> callTargets_;
   std::unordered_map<const ConstSymbol *, int> constantStates_;
   struct Operation {
     TypePtr receiver;
@@ -40,16 +50,6 @@ private:
   Operation operationFor(TypePtr, const std::string &);
   TypePtr resolvePathHead(const ast::PathSegment &);
   TypePtr checkExprImpl(const ast::ExprNode &, TypePtr);
-  // shared records an access barrier, later &mut dereferences cannot erase it.
-  struct PlaceInfo {
-    TypePtr type;
-    bool place = false;
-    bool mutableAccess = false;
-    bool shared = false;
-  };
-  PlaceInfo placeInfo(const ast::ExprNode &);
-  PlaceInfo dereferencePlace(PlaceInfo);
-  bool mutablePlace(const ast::ExprNode &, bool allowTemporary = false);
   bool divergesNode(const ast::ASTNode *) const;
   bool computeDivergence(const ast::ExprNode &, const TypePtr &) const;
   bool validateConstant(ConstSymbol &);
@@ -84,12 +84,32 @@ private:
   std::vector<std::string> errors_;
 
 public:
+  struct PlaceInfo {
+    TypePtr type;
+    bool place = false;
+    bool mutableAccess = false;
+    bool shared = false;
+  };
+
   SemanticChecker() = default;
   bool check(const ast::CrateNode &crate);
+  PlaceInfo placeInfo(const ast::ExprNode &expr) const;
   bool hasError() const noexcept { return !errors_.empty(); }
   const std::vector<std::string> &errors() const noexcept { return errors_; }
   SemanticContext &context() noexcept { return context_; }
   const SemanticContext &context() const noexcept { return context_; }
+  TypePtr expressionType(const ast::ExprNode &expr) const noexcept;
+  bool expressionDiverges(const ast::ExprNode &expr) const noexcept;
+  // 查询 PathExpr 绑定到的符号；未记录时返回 nullptr
+  Symbol *pathSymbol(const ast::PathExprNode &path) const noexcept;
+  // 查询 let 语句创建的变量符号；未记录时返回 nullptr
+  VariableSymbol *letVariable(const ast::LetStmtNode &stmt) const noexcept;
+  // 查询函数声明对应的 FunctionSymbol；未记录时返回 nullptr
+  FunctionSymbol *functionSymbol(const ast::FnItemNode &fn) const noexcept;
+  // 查询函数体内的参数绑定，self 在第一个；未记录时返回 nullptr
+  const std::vector<VariableSymbol *> *
+  parameterBindings(const ast::FnItemNode &fn) const noexcept;
+  FunctionSymbol *callTarget(const ast::CallExprNode &call) const noexcept;
 
 private:
   // establish declarations
@@ -109,6 +129,8 @@ private:
   void checkExprStmt(const ast::ExprStmtNode &stmt);
   // Expression checking
   TypePtr checkExpr(const ast::ExprNode &expr, TypePtr expected = nullptr);
+  PlaceInfo dereferencePlace(PlaceInfo) const;
+  bool mutablePlace(const ast::ExprNode &, bool allowTemporary = false) const;
   // Type resolution
   TypePtr resolveType(const ast::TypeNode &type);
   // Name resolution helpers

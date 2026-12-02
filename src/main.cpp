@@ -6,16 +6,28 @@
 #include "RxLexer.h"
 #include "RxParser.h"
 #include "ast.h"
+#include "ir/ir_generator.h"
 #include "semantic/semantic_checker.h"
 
 int main(int argc, char *argv[]) {
-    // 1. 检查命令行参数
-    if (argc != 2) {
-        std::cerr << "Usage: " << argv[0] << " <source-file>\n";
+    std::string filename;
+    std::string outputFilename;
+    bool emitIR = false;
+
+    if (argc == 2) {
+        filename = argv[1];
+    } else if (argc == 5 && std::string(argv[1]) == "--emit-ir" &&
+               std::string(argv[3]) == "-o") {
+        emitIR = true;
+        filename = argv[2];
+        outputFilename = argv[4];
+    } else {
+        std::cerr << "Usage:\n"
+                  << "  " << argv[0] << " <source-file>\n"
+                  << "  " << argv[0]
+                  << " --emit-ir <source-file> -o <output.ll>\n";
         return 1;
     }
-
-    const std::string filename = argv[1];
 
     // 2. 打开 Rust / Rx 源文件
     std::ifstream inputFile(filename);
@@ -64,6 +76,21 @@ int main(int argc, char *argv[]) {
                 std::cerr << "Semantic error: " << error << '\n';
             }
             return 1;
+        }
+
+        if (emitIR) {
+            std::ofstream outputFile(outputFilename);
+            if (!outputFile.is_open()) {
+                std::cerr << "Cannot open output file: " << outputFilename
+                          << '\n';
+                return 2;
+            }
+
+            rx::ir::IRGenerator generator(ast, checker);
+            if (!generator.emit(outputFile)) {
+                std::cerr << "IR generation failed\n";
+                return 2;
+            }
         }
 
     } catch (const std::exception &e) {

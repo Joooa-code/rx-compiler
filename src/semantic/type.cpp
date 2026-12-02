@@ -1,5 +1,5 @@
-#include "type.h"
-#include "symbol.h"
+#include "semantic/type.h"
+#include "semantic/symbol.h"
 #include <utility>
 
 namespace rx::semantic {

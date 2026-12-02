@@ -11,20 +11,21 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(ANTLR_GENERATED_DIR
     ${CMAKE_SOURCE_DIR}/generated/antlr
 )
+set(RX_INCLUDE_DIR 
+    ${CMAKE_SOURCE_DIR}/include)
 
 add_executable(rx-compiler
     src/main.cpp
-    src/ast.h
     src/ast.cpp
 
-    src/semantic/context.h
+    src/ir/ir_generator.cpp
+    src/ir/runtime.cpp
+    src/ir/type_lowering.cpp
+    src/ir/expression_codegen.cpp
+    src/ir/function_codegen.cpp
     src/semantic/context.cpp
-    src/semantic/scope.h
     src/semantic/scope.cpp
-    src/semantic/semantic_checker.h
     src/semantic/semantic_checker.cpp
-    src/semantic/symbol.h
-    src/semantic/type.h
     src/semantic/type.cpp
 
     ${ANTLR_GENERATED_DIR}/RxLexer.cpp
@@ -34,6 +35,7 @@ add_executable(rx-compiler
 )
 
 target_include_directories(rx-compiler PRIVATE
+    ${RX_INCLUDE_DIR} 
     ${ANTLR_GENERATED_DIR}
     /usr/local/include/antlr4-runtime
 )

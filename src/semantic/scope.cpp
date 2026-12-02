@@ -1,4 +1,4 @@
-#include "scope.h"
+#include "semantic/scope.h"
 
 namespace rx::semantic {
 Scope::Scope(Scope *parent) : parent_(parent) {}
