@@ -1,5 +1,5 @@
 #pragma once
-#include "ir/function_codegen.h"
+#include "ir/function_irgen.h"
 #include "semantic/symbol.h"
 #include <ostream>
 #include <string>
@@ -26,6 +26,7 @@ struct IRgenContext {
   std::unordered_map<const semantic::VariableSymbol *, VariableBinding>
       bindings;
   std::unordered_map<std::string, unsigned> names;
+  std::unordered_map<std::string, unsigned> labelNames;
 
   std::string freshName(const std::string &base) {
     unsigned &count = names[base];
@@ -33,10 +34,10 @@ struct IRgenContext {
     return "%" + base + std::to_string(count);
   }
 
-  std::string functionName(const semantic::FunctionSymbol &function) const {
-    if (function.declaration == nullptr)
-      return function.name;
-    return "__rx_" + function.name;
+  std::string freshLabel(const std::string &base) {
+    unsigned &count = labelNames[base];
+    ++count;
+    return base + std::to_string(count);
   }
 };
 } // namespace rx::ir

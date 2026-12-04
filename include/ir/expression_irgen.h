@@ -1,5 +1,9 @@
 #pragma once
 #include "ast.h"
+#include "ir/irgen_context.h"
+#include "ir/type_lowering.h"
+#include "semantic/semantic_checker.h"
+#include "ir/control_flow_irgen.h"
 #include <ostream>
 #include <string>
 

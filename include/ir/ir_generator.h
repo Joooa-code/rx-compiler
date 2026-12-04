@@ -1,7 +1,7 @@
 #pragma once
 #include "ast.h"
-#include "ir/expression_codegen.h"
-#include "ir/function_codegen.h"
+#include "ir/expression_irgen.h"
+#include "ir/function_irgen.h"
 #include "ir/irgen_context.h"
 #include "ir/runtime.h"
 #include "ir/type_lowering.h"
@@ -17,7 +17,6 @@ class SemanticChecker;
 }
 
 namespace rx::ir {
-bool emitFunctionBody(IRgenContext &ctx, const FunctionInfo &info);
 
 class IRGenerator {
 private:

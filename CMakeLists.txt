@@ -21,8 +21,9 @@ add_executable(rx-compiler
     src/ir/ir_generator.cpp
     src/ir/runtime.cpp
     src/ir/type_lowering.cpp
-    src/ir/expression_codegen.cpp
-    src/ir/function_codegen.cpp
+    src/ir/expression_irgen.cpp
+    src/ir/function_irgen.cpp
+    src/ir/control_flow_irgen.cpp
     src/semantic/context.cpp
     src/semantic/scope.cpp
     src/semantic/semantic_checker.cpp

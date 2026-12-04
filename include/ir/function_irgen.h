@@ -1,4 +1,5 @@
 #pragma once
+#include "ast.h"
 #include <cstddef>
 #include <string>
 #include <unordered_map>
@@ -7,7 +8,9 @@
 
 namespace rx::ast {
 class FnItemNode;
-}
+class BlockExprNode;
+class LetStmtNode;
+} // namespace rx::ast
 
 namespace rx::semantic {
 class FunctionSymbol;
@@ -24,6 +27,11 @@ struct FunctionInfo {
   std::vector<std::string> parameterNames;
   const std::vector<semantic::VariableSymbol *> *bindings = nullptr;
 };
+
+struct IRgenContext;
+bool emitLet(IRgenContext &ctx, const ast::LetStmtNode &let);
+bool emitBlockStatements(IRgenContext &ctx, const ast::BlockExprNode &block);
+bool emitFunctionBody(IRgenContext &ctx, const FunctionInfo &info);
 
 class FunctionRegistry {
 private:

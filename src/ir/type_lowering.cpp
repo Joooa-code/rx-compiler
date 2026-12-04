@@ -15,6 +15,9 @@ std::string lowerType(const semantic::TypePtr &type) {
   case semantic::TypeKind::Reference:
     return "ptr";
 
+  case semantic::TypeKind::Bool:
+    return "i1";
+
   case semantic::TypeKind::Unit:
     return "void";
 

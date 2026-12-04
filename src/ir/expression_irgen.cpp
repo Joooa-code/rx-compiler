@@ -1,8 +1,5 @@
-#include "ir/expression_codegen.h"
-#include "ast.h"
-#include "ir/irgen_context.h"
+#include "ir/expression_irgen.h"
 #include "ir/type_lowering.h"
-#include "semantic/semantic_checker.h"
 
 namespace rx::ir {
 std::string integerLiteralText(const ast::IntLitExprNode &literal) {
@@ -23,8 +20,17 @@ bool emitPlace(IRgenContext &ctx, const ast::ExprNode &expr,
   if (binding == ctx.bindings.end())
     return false;
 
-  if (!binding->second.isPointer)
-    return false;
+  if (!binding->second.isPointer) {
+    const std::string type = lowerType(variable->type);
+    if (type.empty())
+      return false;
+    const std::string slot = ctx.freshName(variable->name);
+    ctx.out << "  " << slot << " = alloca " << type << "\n";
+    ctx.out << "  store " << type << " " << binding->second.name << ", ptr "
+            << slot << "\n";
+    binding->second.name = slot;
+    binding->second.isPointer = true;
+  }
   place = binding->second.name;
   return true;
 }
@@ -58,36 +64,93 @@ bool emitValue(IRgenContext &ctx, const ast::ExprNode &expr,
   }
   if (expr.kind == ast::ASTNodeType::BinaryExpr) {
     const auto &binary = static_cast<const ast::BinaryExprNode &>(expr);
-    if (binary.operands.size() != 2 || binary.operators.size() != 1)
+    if (binary.operands.empty() ||
+        binary.operators.size() + 1 != binary.operands.size())
       return false;
-
-    const auto *left =
+    const auto *first =
         dynamic_cast<const ast::ExprNode *>(binary.operands[0].get());
-    const auto *right =
-        dynamic_cast<const ast::ExprNode *>(binary.operands[1].get());
-    if (left == nullptr || right == nullptr)
+    if (first == nullptr)
       return false;
-    std::string leftValue;
-    std::string rightValue;
-    if (!emitValue(ctx, *left, leftValue) ||
-        !emitValue(ctx, *right, rightValue))
+    std::string currentValue;
+    if (!emitValue(ctx, *first, currentValue))
       return false;
-    const std::string type = lowerType(ctx.checker.expressionType(expr));
-    if (type.empty())
-      return false;
-    std::string opcode;
-    if (binary.operators[0] == "+")
-      opcode = "add";
-    else
-      return false;
-    const std::string temp = ctx.freshName("t");
-    ctx.out << "  " << temp << " = " << opcode << " " << type << " "
-            << leftValue << ", " << rightValue << "\n";
-    value = temp;
+    for (std::size_t i = 0; i < binary.operators.size(); ++i) {
+      const auto *right =
+          dynamic_cast<const ast::ExprNode *>(binary.operands[i + 1].get());
+      if (right == nullptr)
+        return false;
+      std::string rightValue;
+      if (!emitValue(ctx, *right, rightValue))
+        return false;
+      const std::string &op = binary.operators[i];
+      const auto *leftExpr =
+          dynamic_cast<const ast::ExprNode *>(binary.operands[i].get());
+      const auto operandTypePtr = ctx.checker.expressionType(*leftExpr);
+      const std::string operandType = lowerType(operandTypePtr);
+      const std::string resultType =
+          lowerType(ctx.checker.expressionType(expr));
+      if (operandType.empty() || resultType.empty())
+        return false;
+      const bool unsignedOperand =
+          operandTypePtr != nullptr && operandTypePtr->isUnsignedInteger();
+
+      std::string instruction;
+      if (op == "+")
+        instruction = "add";
+      else if (op == "-")
+        instruction = "sub";
+      else if (op == "*")
+        instruction = "mul";
+      else if (op == "/")
+        instruction = unsignedOperand ? "udiv" : "sdiv";
+      else if (op == "%")
+        instruction = unsignedOperand ? "urem" : "srem";
+      else if (op == "&")
+        instruction = "and";
+      else if (op == "|")
+        instruction = "or";
+      else if (op == "^")
+        instruction = "xor";
+      else if (op == "<<")
+        instruction = "shl";
+      else if (op == ">>")
+        instruction = unsignedOperand ? "lshr" : "ashr";
+      else if (op == "==" || op == "!=" || op == "<" || op == "<=" ||
+               op == ">" || op == ">=") {
+        std::string predicate;
+        if (op == "==")
+          predicate = "eq";
+        else if (op == "!=")
+          predicate = "ne";
+        else if (op == "<")
+          predicate = unsignedOperand ? "ult" : "slt";
+        else if (op == "<=")
+          predicate = unsignedOperand ? "ule" : "sle";
+        else if (op == ">")
+          predicate = unsignedOperand ? "ugt" : "sgt";
+        else
+          predicate = unsignedOperand ? "uge" : "sge";
+        const std::string temp = ctx.freshName("t");
+        ctx.out << "  " << temp << " = icmp " << predicate << " " << operandType
+                << " " << currentValue << ", " << rightValue << "\n";
+        currentValue = temp;
+        continue;
+      } else {
+        return false;
+      }
+      const std::string temp = ctx.freshName("t");
+      ctx.out << "  " << temp << " = " << instruction << " " << resultType
+              << " " << currentValue << ", " << rightValue << "\n";
+      currentValue = temp;
+    }
+    value = currentValue;
     return true;
   }
   if (expr.kind == ast::ASTNodeType::CallExpr) {
     return emitCall(ctx, static_cast<const ast::CallExprNode &>(expr), value);
+  }
+  if (expr.kind == ast::ASTNodeType::IfExpr) {
+    return emitIf(ctx, static_cast<const ast::IfExprNode &>(expr), value);
   }
   if (expr.kind == ast::ASTNodeType::AssignExpr) {
     const auto &assign = static_cast<const ast::AssignExprNode &>(expr);

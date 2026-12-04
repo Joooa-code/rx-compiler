@@ -14,6 +14,6 @@ __pycache__/
 dev/
 *.local.*
 
-/plan.md
+/docs/
 
 /build/
