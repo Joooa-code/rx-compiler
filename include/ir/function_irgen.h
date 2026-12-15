@@ -1,49 +1,37 @@
 #pragma once
-#include "ast.h"
+#include "ir/ir_module.h"
 #include <cstddef>
-#include <string>
 #include <unordered_map>
-#include <utility>
-#include <vector>
 
 namespace rx::ast {
 class FnItemNode;
-class BlockExprNode;
-class LetStmtNode;
+class CrateNode;
 } // namespace rx::ast
 
 namespace rx::semantic {
 class FunctionSymbol;
-class VariableSymbol;
+class SemanticChecker;
 } // namespace rx::semantic
 
 namespace rx::ir {
+struct IRgenContext;
 struct FunctionInfo {
   const ast::FnItemNode *node = nullptr;
   const semantic::FunctionSymbol *symbol = nullptr;
-  std::string irName;
-  std::string returnType;
-  std::vector<std::string> parameterTypes;
-  std::vector<std::string> parameterNames;
-  const std::vector<semantic::VariableSymbol *> *bindings = nullptr;
+  std::size_t index = 0;
 };
 
-struct IRgenContext;
-bool emitLet(IRgenContext &ctx, const ast::LetStmtNode &let);
-bool emitBlockStatements(IRgenContext &ctx, const ast::BlockExprNode &block);
-bool emitFunctionBody(IRgenContext &ctx, const FunctionInfo &info);
-
 class FunctionRegistry {
-private:
   std::vector<FunctionInfo> functions_;
   std::unordered_map<const semantic::FunctionSymbol *, std::size_t> index_;
 
 public:
-  bool add(FunctionInfo info);
+  void add(FunctionInfo info);
   const FunctionInfo *find(const semantic::FunctionSymbol &symbol) const;
-  const std::vector<FunctionInfo> &all() const;
-  bool empty() const;
-  std::size_t size() const;
+  const std::vector<FunctionInfo> &all() const { return functions_; }
 };
-
+void registerFunctions(const ast::CrateNode &crate,
+                       const semantic::SemanticChecker &checker, Module &module,
+                       FunctionRegistry &registry);
+void emitFunctionBody(IRgenContext &ctx, const FunctionInfo &info);
 } // namespace rx::ir

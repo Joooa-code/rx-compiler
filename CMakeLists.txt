@@ -18,12 +18,19 @@ add_executable(rx-compiler
     src/main.cpp
     src/ast.cpp
 
+    src/ir/ir_module.cpp
+    src/ir/ir_builder.cpp
+    src/ir/ir_verifier.cpp
+    src/ir/ir_type.cpp
+    src/ir/llvm_printer.cpp
     src/ir/ir_generator.cpp
-    src/ir/runtime.cpp
-    src/ir/type_lowering.cpp
-    src/ir/expression_irgen.cpp
+    src/ir/irgen_context.cpp
     src/ir/function_irgen.cpp
+    src/ir/statement_irgen.cpp
+    src/ir/expression_irgen.cpp
     src/ir/control_flow_irgen.cpp
+    src/ir/type_lowering.cpp
+    src/ir/runtime.cpp
     src/semantic/context.cpp
     src/semantic/scope.cpp
     src/semantic/semantic_checker.cpp

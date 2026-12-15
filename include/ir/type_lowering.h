@@ -1,7 +1,7 @@
 #pragma once
-#include <string>
+#include "ir/ir_type.h"
 #include "semantic/type.h"
-
 namespace rx::ir {
-std::string lowerType(const semantic::TypePtr &type);
+// Throws IRError if no implemented representation exists.
+Type lowerType(const semantic::TypePtr &type, TypeTable &types);
 } // namespace rx::ir

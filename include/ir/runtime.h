@@ -1,6 +1,7 @@
 #pragma once
-#include <ostream>
-
+#include "ir/ir_module.h"
 namespace rx::ir {
-void emitRuntimeDeclarations(std::ostream &out);
+
+// Builtin I/O wrappers over REIMU's printf/scanf, included exactly once.
+void addRuntime(Module &module);
 } // namespace rx::ir

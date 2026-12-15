@@ -88,7 +88,12 @@ int main(int argc, char *argv[]) {
 
             rx::ir::IRGenerator generator(ast, checker);
             if (!generator.emit(outputFile)) {
-                std::cerr << "IR generation failed\n";
+                if (!generator.error().empty()) {
+                    std::cerr << "IR generation failed: "
+                              << generator.error() << '\n';
+                } else {
+                    std::cerr << "IR generation failed\n";
+                }
                 return 2;
             }
         }

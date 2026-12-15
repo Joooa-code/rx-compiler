@@ -1,29 +1,46 @@
 #include "ir/type_lowering.h"
-
+#include "ir/ir_builder.h"
 namespace rx::ir {
-std::string lowerType(const semantic::TypePtr &type) {
+Type lowerType(const semantic::TypePtr &type, TypeTable &types) {
   if (!type)
-    return "";
-
+    throw IRError("missing semantic type");
+  using K = semantic::TypeKind;
   switch (type->kind()) {
-  case semantic::TypeKind::I32:
-  case semantic::TypeKind::U32:
-  case semantic::TypeKind::ISize:
-  case semantic::TypeKind::USize:
-    return "i32";
+  case K::I32:
+  case K::U32:
+  case K::ISize:
+  case K::USize:
+    return Type::I32;
+  case K::Bool:
+    return Type::I1;
+  case K::Reference:
+    return Type::Ptr;
+  case K::Unit:
+  case K::Never:
+    return Type::Void;
 
-  case semantic::TypeKind::Reference:
-    return "ptr";
+  case K::Array: {
+    const auto &element = type->elementType();
+    if (!element)
+      throw IRError("array element type is missing");
 
-  case semantic::TypeKind::Bool:
-    return "i1";
-
-  case semantic::TypeKind::Unit:
-    return "void";
+    Type elementType = lowerType(element, types);
+    return types.array(elementType, type->arrayLength());
+  }
+  case K::Struct: {
+    const auto *symbol = type->structSymbol();
+    if (symbol == nullptr)
+      throw IRError("struct type is missing StructSymbol");
+    std::vector<Type> fields;
+    fields.reserve(symbol->fields.size());
+    for (const auto &field : symbol->fields)
+      fields.push_back(lowerType(field.type, types));
+    return types.structure(*symbol, std::move(fields));
+  }
 
   default:
-    return "";
+    throw IRError("IR lowering is not implemented for " +
+                  semantic::typeToString(type));
   }
 }
-
 } // namespace rx::ir

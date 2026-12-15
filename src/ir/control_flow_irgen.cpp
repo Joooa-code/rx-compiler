@@ -1,70 +1,120 @@
 #include "ir/control_flow_irgen.h"
 #include "ast.h"
 #include "ir/expression_irgen.h"
-#include "ir/function_irgen.h"
 #include "ir/irgen_context.h"
 
 namespace rx::ir {
-bool emitIf(IRgenContext &ctx, const ast::IfExprNode &ifExpr,
-            std::string &value) {
-  const auto *condition =
-      dynamic_cast<const ast::ExprNode *>(ifExpr.condition.get());
-  if (condition == nullptr)
-    return false;
-  std::string conditionValue;
-  if (!emitValue(ctx, *condition, conditionValue))
-    return false;
-  const auto *thenBlock =
-      dynamic_cast<const ast::BlockExprNode *>(ifExpr.ifBlock.get());
-  if (thenBlock == nullptr)
-    return false;
-  const std::string thenLabel = ctx.freshLabel("then");
-  const std::string afterLabel = ctx.freshLabel("after");
-  if (ifExpr.elseBlock == nullptr) {
-    ctx.out << "  br i1 " << conditionValue << ", label %" << thenLabel
-            << ", label %" << afterLabel << "\n";
-    ctx.out << thenLabel << ":\n";
-    ctx.terminated = false;
-    if (!emitBlockStatements(ctx, *thenBlock))
-      return false;
-    if (!ctx.terminated)
-      ctx.out << "  br label %" << afterLabel << "\n";
-    ctx.out << afterLabel << ":\n";
-    ctx.terminated = false;
-    value.clear();
-    return true;
+namespace {
+const ast::ExprNode &expression(const ast::NodePtr &node) {
+  const auto *expr = dynamic_cast<const ast::ExprNode *>(node.get());
+  if (!expr)
+    throw IRError("missing control-flow expression");
+  return *expr;
+}
+} // namespace
+
+Value emitIf(IRgenContext &ctx, const ast::IfExprNode &expr) {
+  auto &b = ctx.builder;
+  Value condition = emitValue(ctx, expression(expr.condition));
+  if (b.terminated())
+    return {};
+  Type type = ctx.typeOf(expr);
+  Value slot = type == Type::Void ? Value{} : b.stackSlot(type);
+  auto yes = b.createBlock(), no = b.createBlock(), merge = b.createBlock();
+  b.condBranch(condition, yes, no);
+  b.setInsertPoint(yes);
+  Value thenValue = emitValue(ctx, expression(expr.ifBlock));
+  const bool thenReturns = b.terminated();
+  if (!thenReturns) {
+    if (type != Type::Void)
+      b.store(thenValue, slot);
+    b.branch(merge);
   }
-  const auto *elseBlock =
-      dynamic_cast<const ast::BlockExprNode *>(ifExpr.elseBlock.get());
-  if (elseBlock == nullptr)
-    return false;
-  const std::string elseLabel = ctx.freshLabel("else");
-  const std::string mergeLabel = ctx.freshLabel("merge");
-  ctx.out << "  br i1 " << conditionValue << ", label %" << thenLabel
-          << ", label %" << elseLabel << "\n";
-  ctx.out << thenLabel << ":\n";
-  ctx.terminated = false;
-  if (!emitBlockStatements(ctx, *thenBlock))
-    return false;
-  const bool thenTerminated = ctx.terminated;
-  if (!thenTerminated)
-    ctx.out << "  br label %" << mergeLabel << "\n";
-  ctx.out << elseLabel << ":\n";
-  ctx.terminated = false;
-  if (!emitBlockStatements(ctx, *elseBlock))
-    return false;
-  const bool elseTerminated = ctx.terminated;
-  if (!elseTerminated)
-    ctx.out << "  br label %" << mergeLabel << "\n";
-  if (thenTerminated && elseTerminated) {
-    ctx.terminated = true;
-    value.clear();
-    return true;
+  b.setInsertPoint(no);
+  Value elseValue =
+      expr.elseBlock ? emitValue(ctx, expression(expr.elseBlock)) : Value{};
+  const bool elseReturns = b.terminated();
+  if (!elseReturns) {
+    if (type != Type::Void)
+      b.store(elseValue, slot);
+    b.branch(merge);
+  }
+  b.setInsertPoint(merge);
+  if (thenReturns && elseReturns) {
+    b.unreachable();
+    return {};
+  }
+  return type == Type::Void ? Value{} : b.load(type, slot);
+}
+
+Value emitShortCircuit(IRgenContext &ctx, Value left,
+                       const ast::ExprNode &right, const std::string &op) {
+  auto &b = ctx.builder;
+  Value slot = b.stackSlot(Type::I1);
+  // The short-circuit path keeps the left value.
+  b.store(left, slot);
+  auto rhs = b.createBlock(), merge = b.createBlock();
+  if (op == "&&")
+    b.condBranch(left, rhs, merge);
+  else
+    b.condBranch(left, merge, rhs);
+  b.setInsertPoint(rhs);
+  Value value = emitValue(ctx, right);
+  if (!b.terminated()) {
+    b.store(value, slot);
+    b.branch(merge);
+  }
+  b.setInsertPoint(merge);
+  return b.load(Type::I1, slot);
+}
+
+Value emitLoop(IRgenContext &ctx, const ast::ExprNode &expr) {
+  auto &b = ctx.builder;
+  const bool isWhile = expr.kind == ast::ASTNodeType::WhileExpr;
+  const ast::ExprNode *condition = nullptr;
+  const ast::ExprNode *body;
+  if (isWhile) {
+    const auto &w = static_cast<const ast::WhileExprNode &>(expr);
+    condition = &expression(w.condition);
+    body = &expression(w.body);
+  } else {
+    body = &expression(static_cast<const ast::LoopExprNode &>(expr).body);
+  }
+  Type type = ctx.typeOf(expr);
+  Value slot = type == Type::Void ? Value{} : b.stackSlot(type);
+  auto head = b.createBlock();
+  auto loopBody = b.createBlock();
+  auto after = b.createBlock();
+  b.branch(head);
+  b.setInsertPoint(head);
+
+  if (condition) {
+    Value test = emitValue(ctx, *condition);
+    if (b.terminated()) {
+      b.setInsertPoint(loopBody);
+      b.unreachable();
+      b.setInsertPoint(after);
+      b.unreachable();
+      return {};
+    }
+    b.condBranch(test, loopBody, after);
+  } else {
+    b.branch(loopBody);
   }
 
-  ctx.out << mergeLabel << ":\n";
-  ctx.terminated = false;
-  value.clear();
-  return true;
+  const auto loopIndex = ctx.loops.size();
+  ctx.loops.push_back({after, head, type, slot, false});
+  b.setInsertPoint(loopBody);
+  emitValue(ctx, *body);
+  if (!b.terminated())
+    b.branch(head);
+  const bool hasBreak = ctx.loops.at(loopIndex).hasBreak;
+  ctx.loops.pop_back();
+  b.setInsertPoint(after);
+  if (!isWhile && !hasBreak) {
+    b.unreachable();
+    return {};
+  }
+  return type == Type::Void ? Value{} : b.load(type, slot);
 }
 } // namespace rx::ir

@@ -1,62 +1,66 @@
 #include "ir/ir_generator.h"
-
+#include "ir/function_irgen.h"
+#include "ir/ir_verifier.h"
+#include "ir/irgen_context.h"
+#include "ir/llvm_printer.h"
+#include "ir/runtime.h"
+#include <sstream>
 namespace rx::ir {
 IRGenerator::IRGenerator(const ast::CrateNode &crate,
                          const semantic::SemanticChecker &checker)
     : crate_(crate), checker_(checker) {}
-bool IRGenerator::emit(std::ostream &out) const {
-  std::vector<const ast::FnItemNode *> functions;
-  FunctionRegistry registry;
-  for (const auto &item : crate_.items) {
-    if (!item || item->kind != ast::ASTNodeType::FnItem)
-      continue;
-    const auto *fn = dynamic_cast<const ast::FnItemNode *>(item.get());
-    if (fn == nullptr)
-      continue;
-    const auto *symbol = checker_.functionSymbol(*fn);
-    if (symbol == nullptr || symbol->declaration != fn)
-      continue;
-
-    FunctionInfo info;
-    info.node = fn;
-    info.symbol = symbol;
-    if (symbol->name == "main")
-      info.irName = "__rx_main";
-    else
-      info.irName = symbol->name;
-    info.returnType = lowerType(symbol->returnType);
-    if (info.returnType.empty())
-      return false;
-    for (const auto &parameter : symbol->parameters) {
-      const std::string type = lowerType(parameter.type);
-      if (type.empty())
-        return false;
-      info.parameterTypes.push_back(type);
-      info.parameterNames.push_back("%arg." + parameter.name);
+    
+bool IRGenerator::build(Module &module) const {
+  error_.clear();
+  try {
+    if (checker_.hasError())
+      throw IRError("cannot generate IR after semantic errors");
+    Module result;
+    addRuntime(result);
+    FunctionRegistry registry;
+    registerFunctions(crate_, checker_, result, registry);
+    const FunctionInfo *entry = nullptr;
+    // All signatures exist before any body is lowered (forward
+    // calls/recursion).
+    for (const auto &info : registry.all()) {
+      if (info.symbol->isFreeFunction() && info.symbol->name == "main")
+        entry = &info;
+      IRBuilder builder(result, info.index);
+      IRgenContext ctx(builder, checker_, registry);
+      emitFunctionBody(ctx, info);
     }
-    info.bindings = checker_.parameterBindings(*fn);
-    const auto expected =
-        symbol->parameters.size() + (symbol->isMethod() ? 1 : 0);
-    if (info.bindings == nullptr || info.bindings->size() != expected)
+    if (!entry)
+      throw IRError("missing source main");
+    const std::string sourceMain = result.functions.at(entry->index).name;
+    Function wrapper;
+    wrapper.name = "main";
+    wrapper.returnType = Type::I32;
+    const auto index = result.functions.size();
+    result.functions.push_back(std::move(wrapper));
+    IRBuilder builder(result, index);
+    builder.call(sourceMain, {});
+    builder.ret(Value::integer(Type::I32, 0));
+    if (!verifyModule(result, error_))
       return false;
-    if (!registry.add(std::move(info)))
-      return false;
+    module = std::move(result);
+    return true;
+  } catch (const IRError &e) {
+    error_ = e.what();
+    return false;
   }
-
-  out << "target triple = \"riscv32-unknown-none-elf\"\n\n";
-  emitRuntimeDeclarations(out);
-  for (const auto &info : registry.all()) {
-    IRgenContext ctx{out, checker_, registry};
-    if (!emitFunctionBody(ctx, info))
-      return false;
-  }
-  out << "define i32 @main() {\n";
-  out << "entry:\n";
-  out << "  call void @__rx_main()\n";
-  out << "  ret i32 0\n";
-  out << "}\n";
-
-  return true;
 }
 
+bool IRGenerator::emit(std::ostream &out) const {
+  Module module;
+  if (!build(module))
+    return false;
+  std::ostringstream buffer;
+  printLLVM(module, buffer);
+  out << buffer.str();
+  if (!out) {
+    error_ = "cannot write LLVM IR";
+    return false;
+  }
+  return true;
+}
 } // namespace rx::ir

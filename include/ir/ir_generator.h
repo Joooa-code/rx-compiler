@@ -1,11 +1,5 @@
 #pragma once
-#include "ast.h"
-#include "ir/expression_irgen.h"
-#include "ir/function_irgen.h"
-#include "ir/irgen_context.h"
-#include "ir/runtime.h"
-#include "ir/type_lowering.h"
-#include "semantic/semantic_checker.h"
+#include "ir/ir_module.h"
 #include <ostream>
 
 namespace rx::ast {
@@ -17,17 +11,16 @@ class SemanticChecker;
 }
 
 namespace rx::ir {
-
 class IRGenerator {
-private:
   const ast::CrateNode &crate_;
   const semantic::SemanticChecker &checker_;
+  mutable std::string error_;
 
 public:
   IRGenerator(const ast::CrateNode &crate,
               const semantic::SemanticChecker &checker);
+  bool build(Module &module) const;
   bool emit(std::ostream &out) const;
-  static bool emitLet(IRgenContext &ctx, const ast::LetStmtNode &let);
+  const std::string &error() const { return error_; }
 };
-
 } // namespace rx::ir

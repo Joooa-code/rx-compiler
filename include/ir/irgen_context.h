@@ -1,43 +1,25 @@
 #pragma once
 #include "ir/function_irgen.h"
-#include "semantic/symbol.h"
-#include <ostream>
-#include <string>
-#include <unordered_map>
-
-namespace rx::semantic {
-class SemanticChecker;
-class VariableSymbol;
-class FunctionSymbol;
-} // namespace rx::semantic
+#include "ir/ir_builder.h"
+#include "semantic/semantic_checker.h"
 
 namespace rx::ir {
-struct VariableBinding {
-  std::string name;
-  bool isPointer = false;
+struct LoopTarget {
+  std::size_t breakBlock;
+  std::size_t continueBlock;
+  Type resultType;  // loop表达式的值类型
+  Value resultSlot;  // 合并break value的栈槽
+  bool hasBreak = false;
 };
 
 struct IRgenContext {
-  std::ostream &out;
+  IRBuilder &builder;
   const semantic::SemanticChecker &checker;
   const FunctionRegistry &functions;
-  std::string currentReturnType;
-  bool terminated = false;
-  std::unordered_map<const semantic::VariableSymbol *, VariableBinding>
-      bindings;
-  std::unordered_map<std::string, unsigned> names;
-  std::unordered_map<std::string, unsigned> labelNames;
-
-  std::string freshName(const std::string &base) {
-    unsigned &count = names[base];
-    ++count;
-    return "%" + base + std::to_string(count);
-  }
-
-  std::string freshLabel(const std::string &base) {
-    unsigned &count = labelNames[base];
-    ++count;
-    return base + std::to_string(count);
-  }
+  std::unordered_map<const semantic::VariableSymbol *, Value> slots;
+  std::vector<LoopTarget> loops;
+  IRgenContext(IRBuilder &builder, const semantic::SemanticChecker &checker,
+               const FunctionRegistry &functions);
+  Type typeOf(const ast::ExprNode &expr) const;
 };
 } // namespace rx::ir

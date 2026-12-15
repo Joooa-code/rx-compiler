@@ -17,3 +17,9 @@ dev/
 /docs/
 
 /build/
+
+/AGENTS.md
+/.agents/
+/.aws/
+/.codex/
+/.cache/
