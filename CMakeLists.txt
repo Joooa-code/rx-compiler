@@ -8,6 +8,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+find_program(RX_FLOCK flock)
+if(RX_FLOCK)
+  set(CMAKE_CXX_COMPILER_LAUNCHER
+      "${RX_FLOCK}"
+      "${CMAKE_BINARY_DIR}/.rx-cc.lock")
+endif()
+
 set(ANTLR_GENERATED_DIR
     ${CMAKE_SOURCE_DIR}/generated/antlr
 )
