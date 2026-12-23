@@ -43,6 +43,20 @@ Type TypeTable::structure(const semantic::StructSymbol &symbol,
   return Type{TypeKind::Struct, id};
 }
 
+Type TypeTable::vec() {
+  if (hasVec_)
+    return vec_;
+  TypeInfo info;
+  info.kind = TypeKind::Struct;
+  info.name = "rx.builtin.Vec";
+  info.fields = {Type::Ptr, Type::I32, Type::I32};
+  const std::uint32_t id = static_cast<std::uint32_t>(infos_.size());
+  infos_.push_back(std::move(info));
+  vec_ = Type{TypeKind::Struct, id};
+  hasVec_ = true;
+  return vec_;
+}
+
 const TypeInfo &TypeTable::info(Type type) const {
   if (type.kind != TypeKind::Array && type.kind != TypeKind::Struct)
     throw std::logic_error("primitive type has no TypeInfo");

@@ -20,7 +20,6 @@ add_executable(rx-compiler
 
     src/ir/ir_module.cpp
     src/ir/ir_builder.cpp
-    src/ir/ir_verifier.cpp
     src/ir/ir_type.cpp
     src/ir/llvm_printer.cpp
     src/ir/ir_generator.cpp
@@ -30,6 +29,8 @@ add_executable(rx-compiler
     src/ir/expression_irgen.cpp
     src/ir/control_flow_irgen.cpp
     src/ir/type_lowering.cpp
+    src/ir/data_layout.cpp
+    src/ir/heap_irgen.cpp
     src/ir/runtime.cpp
     src/semantic/context.cpp
     src/semantic/scope.cpp

@@ -7,8 +7,6 @@ namespace rx::ir {
 namespace {
 const ast::ExprNode &expression(const ast::NodePtr &node) {
   const auto *expr = dynamic_cast<const ast::ExprNode *>(node.get());
-  if (!expr)
-    throw IRError("missing control-flow expression");
   return *expr;
 }
 } // namespace
@@ -19,24 +17,36 @@ Value emitIf(IRgenContext &ctx, const ast::IfExprNode &expr) {
   if (b.terminated())
     return {};
   Type type = ctx.typeOf(expr);
+  semantic::TypePtr resultType = ctx.checker.expressionType(expr);
   Value slot = type == Type::Void ? Value{} : b.stackSlot(type);
   auto yes = b.createBlock(), no = b.createBlock(), merge = b.createBlock();
   b.condBranch(condition, yes, no);
   b.setInsertPoint(yes);
-  Value thenValue = emitValue(ctx, expression(expr.ifBlock));
+  const ast::ExprNode &thenExpr = expression(expr.ifBlock);
+  Value thenValue = emitValue(ctx, thenExpr);
   const bool thenReturns = b.terminated();
   if (!thenReturns) {
-    if (type != Type::Void)
+    if (type != Type::Void) {
+      thenValue = emitCoercion(ctx, thenValue,
+                               ctx.checker.expressionType(thenExpr),
+                               resultType);
       b.store(thenValue, slot);
+    }
     b.branch(merge);
   }
   b.setInsertPoint(no);
-  Value elseValue =
-      expr.elseBlock ? emitValue(ctx, expression(expr.elseBlock)) : Value{};
+  const ast::ExprNode *elseExpr =
+      expr.elseBlock ? &expression(expr.elseBlock) : nullptr;
+  Value elseValue = elseExpr ? emitValue(ctx, *elseExpr) : Value{};
   const bool elseReturns = b.terminated();
   if (!elseReturns) {
-    if (type != Type::Void)
+    if (type != Type::Void) {
+      elseValue = emitCoercion(ctx, elseValue,
+                               elseExpr ? ctx.checker.expressionType(*elseExpr)
+                                        : nullptr,
+                               resultType);
       b.store(elseValue, slot);
+    }
     b.branch(merge);
   }
   b.setInsertPoint(merge);
@@ -47,11 +57,11 @@ Value emitIf(IRgenContext &ctx, const ast::IfExprNode &expr) {
   return type == Type::Void ? Value{} : b.load(type, slot);
 }
 
+// 实现逻辑运算符 && 和 || 的短路求值
 Value emitShortCircuit(IRgenContext &ctx, Value left,
                        const ast::ExprNode &right, const std::string &op) {
   auto &b = ctx.builder;
   Value slot = b.stackSlot(Type::I1);
-  // The short-circuit path keeps the left value.
   b.store(left, slot);
   auto rhs = b.createBlock(), merge = b.createBlock();
   if (op == "&&")
@@ -103,7 +113,8 @@ Value emitLoop(IRgenContext &ctx, const ast::ExprNode &expr) {
   }
 
   const auto loopIndex = ctx.loops.size();
-  ctx.loops.push_back({after, head, type, slot, false});
+  ctx.loops.push_back({after, head, type, slot, false,
+                       ctx.checker.expressionType(expr)});
   b.setInsertPoint(loopBody);
   emitValue(ctx, *body);
   if (!b.terminated())

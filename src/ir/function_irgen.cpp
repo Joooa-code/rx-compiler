@@ -1,5 +1,6 @@
 #include "ir/function_irgen.h"
 #include "ast.h"
+#include "ir/expression_irgen.h"
 #include "ir/irgen_context.h"
 #include "ir/statement_irgen.h"
 #include "ir/type_lowering.h"
@@ -57,6 +58,7 @@ void registerFunctions(const ast::CrateNode &crate,
 }
 void emitFunctionBody(IRgenContext &ctx, const FunctionInfo &info) {
   auto &b = ctx.builder;
+  ctx.function = info.symbol;
   const auto *body =
       dynamic_cast<const ast::BlockExprNode *>(info.node->body.get());
   const auto *bindings = ctx.checker.parameterBindings(*info.node);
@@ -74,7 +76,10 @@ void emitFunctionBody(IRgenContext &ctx, const FunctionInfo &info) {
     ctx.slots[variable] = slot;
   }
   Value result = emitBlock(ctx, *body);
-  if (!b.terminated())
+  if (!b.terminated()) {
+    result = emitCoercion(ctx, result, ctx.checker.expressionType(*body),
+                          info.symbol->returnType);
     b.ret(result);
+  }
 }
 } // namespace rx::ir

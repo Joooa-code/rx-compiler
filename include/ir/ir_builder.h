@@ -11,7 +11,9 @@ public:
 
 class IRBuilder {
   Module &module_;
+  // 当前函数在module_.functions中的下标
   std::size_t function_;
+  // 当前基本块下标
   std::size_t block_ = 0;
   unsigned nextValue_ = 0;
   unsigned nextBlock_ = 0;

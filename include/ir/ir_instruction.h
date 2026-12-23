@@ -5,7 +5,7 @@
 #include <vector>
 
 namespace rx::ir {
-enum class ValueKind { None, Local, Integer, Global };
+enum class ValueKind { None, Local, Integer, Global, Null };
 // IR操作数统一表示
 struct Value {
   Type type = Type::Void;
@@ -15,6 +15,7 @@ struct Value {
   static Value local(Type type, std::string name);
   static Value integer(Type type, std::uint32_t bits);
   static Value global(std::string name);
+  static Value nullPtr();
   bool isVoid() const { return type == Type::Void; }
 };
 

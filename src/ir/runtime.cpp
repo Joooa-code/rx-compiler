@@ -13,6 +13,25 @@ void addRuntime(Module &module) {
   module.functions.push_back(printfFn);
   printfFn.name = "scanf";
   module.functions.push_back(printfFn);
+
+  Function mallocFn;
+  mallocFn.name = "malloc";
+  mallocFn.returnType = Type::Ptr;
+  mallocFn.external = true;
+  mallocFn.parameters = {Value::local(Type::I32, "size")};
+  module.functions.push_back(mallocFn);
+
+  for (const std::string name : {"memcpy", "memmove"}) {
+    Function f;
+    f.name = name;
+    f.returnType = Type::Ptr;
+    f.external = true;
+    f.parameters = {Value::local(Type::Ptr, "dst"),
+                    Value::local(Type::Ptr, "src"),
+                    Value::local(Type::I32, "size")};
+    module.functions.push_back(std::move(f));
+  }
+
   for (const std::string name : {"get_i32", "print_i32", "println_i32"}) {
     Function f;
     f.name = name;

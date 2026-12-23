@@ -103,6 +103,7 @@ void IRBuilder::store(Value value, Value address) {
   append(std::move(i));
 }
 
+// 生成二元指令，返回SSA值
 Value IRBuilder::binary(Opcode op, Value left, Value right) {
   if (op < Opcode::Add || op > Opcode::LShr || !isInteger(left.type) ||
       left.type != right.type)

@@ -1,7 +1,7 @@
 #pragma once
 #include "semantic/symbol.h"
-#include <string>
 #include <map>
+#include <string>
 #include <vector>
 
 namespace rx::semantic {
@@ -64,13 +64,18 @@ struct TypeInfo {
 class TypeTable {
 private:
   std::vector<TypeInfo> infos_;
-  std::map<std::tuple<TypeKind, std::uint32_t, std::uint32_t>, std::uint32_t> arrays_;  // 元素类型种类，元素类型 ID，数组长度
+  std::map<std::tuple<TypeKind, std::uint32_t, std::uint32_t>, std::uint32_t>
+      arrays_; // 元素类型种类，元素类型 ID，数组长度
   std::map<const semantic::StructSymbol *, std::uint32_t> structs_;
+  bool hasVec_ = false;
+  Type vec_;
 
 public:
   Type array(Type element, std::uint32_t length);
   Type structure(const semantic::StructSymbol &symbol,
                  std::vector<Type> fields);
+  Type vec(); // data len capacity
+  // 根据一个复合类型的Type，取出它在TypeTable中保存的详细类型信息TypeInfo
   const TypeInfo &info(Type type) const;
   bool valid(Type type) const;
   const std::vector<TypeInfo> &all() const { return infos_; }

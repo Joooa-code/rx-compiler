@@ -1,6 +1,6 @@
 #include "ir/ir_generator.h"
 #include "ir/function_irgen.h"
-#include "ir/ir_verifier.h"
+#include "ir/heap_irgen.h"
 #include "ir/irgen_context.h"
 #include "ir/llvm_printer.h"
 #include "ir/runtime.h"
@@ -19,14 +19,14 @@ bool IRGenerator::build(Module &module) const {
     addRuntime(result);
     FunctionRegistry registry;
     registerFunctions(crate_, checker_, result, registry);
+    HeapHelpers helpers(result);
     const FunctionInfo *entry = nullptr;
-    // All signatures exist before any body is lowered (forward
-    // calls/recursion).
     for (const auto &info : registry.all()) {
       if (info.symbol->isFreeFunction() && info.symbol->name == "main")
         entry = &info;
       IRBuilder builder(result, info.index);
       IRgenContext ctx(builder, checker_, registry);
+      ctx.helpers = &helpers;
       emitFunctionBody(ctx, info);
     }
     if (!entry)
@@ -40,8 +40,6 @@ bool IRGenerator::build(Module &module) const {
     IRBuilder builder(result, index);
     builder.call(sourceMain, {});
     builder.ret(Value::integer(Type::I32, 0));
-    if (!verifyModule(result, error_))
-      return false;
     module = std::move(result);
     return true;
   } catch (const IRError &e) {

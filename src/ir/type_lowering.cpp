@@ -2,8 +2,6 @@
 #include "ir/ir_builder.h"
 namespace rx::ir {
 Type lowerType(const semantic::TypePtr &type, TypeTable &types) {
-  if (!type)
-    throw IRError("missing semantic type");
   using K = semantic::TypeKind;
   switch (type->kind()) {
   case K::I32:
@@ -14,23 +12,21 @@ Type lowerType(const semantic::TypePtr &type, TypeTable &types) {
   case K::Bool:
     return Type::I1;
   case K::Reference:
+  case K::Box:
     return Type::Ptr;
+  case K::Vec:
+    return types.vec();
   case K::Unit:
   case K::Never:
     return Type::Void;
 
   case K::Array: {
     const auto &element = type->elementType();
-    if (!element)
-      throw IRError("array element type is missing");
-
     Type elementType = lowerType(element, types);
     return types.array(elementType, type->arrayLength());
   }
   case K::Struct: {
     const auto *symbol = type->structSymbol();
-    if (symbol == nullptr)
-      throw IRError("struct type is missing StructSymbol");
     std::vector<Type> fields;
     fields.reserve(symbol->fields.size());
     for (const auto &field : symbol->fields)

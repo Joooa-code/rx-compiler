@@ -27,6 +27,33 @@ struct PathSegment;
 } // namespace rx::ast
 
 namespace rx::semantic {
+// 内建容器/数组操作，供 IR 阶段分发。
+enum class BuiltinKind {
+  None,
+  BoxNew,
+  VecNew,
+  VecLen,
+  VecIsEmpty,
+  VecPush,
+  VecRemove,
+  ArrayLen,
+  Clone
+};
+
+// 方法调用为 receiver 自动插入的借用类别。
+enum class AutoBorrow { None, Shared, Mutable };
+
+// 语义阶段保存的方法/关联函数/内建调用解析结果。
+struct ResolvedCall {
+  FunctionSymbol *function = nullptr;
+  BuiltinKind builtin = BuiltinKind::None;
+  TypePtr receiver;                 // 选中的 receiver 类型（可能带自动借用）
+  std::vector<TypePtr> parameters;  // 不含 receiver 的显式参数
+  TypePtr result;
+  std::size_t derefCount = 0;       // receiver 上自动解引用的层数
+  AutoBorrow borrow = AutoBorrow::None;
+};
+
 class SemanticChecker {
 private:
   SemanticContext context_;
@@ -46,8 +73,10 @@ private:
     std::vector<TypePtr> parameters;
     TypePtr result;
     FunctionSymbol *function = nullptr;
+    BuiltinKind builtin = BuiltinKind::None;
   };
   Operation operationFor(TypePtr, const std::string &);
+  std::unordered_map<const ast::ExprNode *, ResolvedCall> resolvedCalls_;
   TypePtr resolvePathHead(const ast::PathSegment &);
   TypePtr checkExprImpl(const ast::ExprNode &, TypePtr);
   bool divergesNode(const ast::ASTNode *) const;
@@ -110,6 +139,8 @@ public:
   const std::vector<VariableSymbol *> *
   parameterBindings(const ast::FnItemNode &fn) const noexcept;
   FunctionSymbol *callTarget(const ast::CallExprNode &call) const noexcept;
+  // 查询调用点保存的解析结果；未记录时返回 nullptr
+  const ResolvedCall *resolvedCall(const ast::ExprNode &expr) const noexcept;
 
 private:
   // establish declarations

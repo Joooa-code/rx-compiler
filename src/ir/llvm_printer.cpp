@@ -37,6 +37,8 @@ std::string valueText(const Value &v) {
     return "@" + v.name;
   if (v.kind == ValueKind::Integer)
     return std::to_string(v.bits);
+  if (v.kind == ValueKind::Null)
+    return "null";
   return {};
 }
 

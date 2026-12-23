@@ -1398,6 +1398,12 @@ TypePtr SemanticChecker::checkExprImpl(const ast::ExprNode &expr,
         result = owner;
         if (owner->isBox())
           parameters.push_back(owner->elementType());
+        ResolvedCall resolved;
+        resolved.builtin =
+            owner->isBox() ? BuiltinKind::BoxNew : BuiltinKind::VecNew;
+        resolved.parameters = parameters;
+        resolved.result = owner;
+        resolvedCalls_[&call] = resolved;
       } else {
         Symbol *member =
             owner->isStruct()
@@ -1418,6 +1424,12 @@ TypePtr SemanticChecker::checkExprImpl(const ast::ExprNode &expr,
             parameters.push_back(op.receiver);
             parameters.insert(parameters.end(), op.parameters.begin(),
                               op.parameters.end());
+            ResolvedCall resolved;
+            resolved.builtin = op.builtin;
+            resolved.receiver = op.receiver;
+            resolved.parameters = op.parameters;
+            resolved.result = op.result;
+            resolvedCalls_[&call] = resolved;
           }
         }
       }
@@ -1471,12 +1483,15 @@ TypePtr SemanticChecker::checkExprImpl(const ast::ExprNode &expr,
     TypePtr type = checkExpr(*receiver);
     PlaceInfo access = placeInfo(*receiver);
     Operation selected;
+    std::size_t derefCount = 0;
+    bool borrowed = false;
     while (type) {
       for (TypePtr candidate : {type, Type::makeReference(type, false),
                                 Type::makeReference(type, true)}) {
         selected = operationFor(candidate, call.method.name);
         if (!selected.result)
           continue;
+        borrowed = !sameType(selected.receiver, type);
         if (candidate->isReference() && candidate->isMutableReference()) {
           // An existing &mut may reborrow; an inserted autoref needs a mutable
           // place.
@@ -1493,6 +1508,7 @@ TypePtr SemanticChecker::checkExprImpl(const ast::ExprNode &expr,
         break;
       access = dereferencePlace(access);
       type = type->elementType();
+      ++derefCount;
     }
 
     if (!selected.result) {
@@ -1502,6 +1518,19 @@ TypePtr SemanticChecker::checkExprImpl(const ast::ExprNode &expr,
           checkExpr(*asExpr(a.get()));
       return recoveryType();
     }
+
+    ResolvedCall resolved;
+    resolved.function = selected.function;
+    resolved.builtin = selected.builtin;
+    resolved.receiver = selected.receiver;
+    resolved.parameters = selected.parameters;
+    resolved.result = selected.result;
+    resolved.derefCount = derefCount;
+    if (borrowed && selected.receiver)
+      resolved.borrow = selected.receiver->isMutableReference()
+                            ? AutoBorrow::Mutable
+                            : AutoBorrow::Shared;
+    resolvedCalls_[&call] = resolved;
     if (call.args.size() != selected.parameters.size())
       error("incorrect method argument count");
 
@@ -2422,6 +2451,12 @@ SemanticChecker::callTarget(const ast::CallExprNode &call) const noexcept {
   return found == callTargets_.end() ? nullptr : found->second;
 }
 
+const ResolvedCall *
+SemanticChecker::resolvedCall(const ast::ExprNode &expr) const noexcept {
+  auto found = resolvedCalls_.find(&expr);
+  return found == resolvedCalls_.end() ? nullptr : &found->second;
+}
+
 bool SemanticChecker::computeDivergence(const ExprNode &expr,
                                         const TypePtr &type) const {
   if (type && type->isNever())
@@ -2533,22 +2568,28 @@ SemanticChecker::operationFor(TypePtr candidate, const std::string &name) {
     if (name == "clone" && hasTrait(owner, "Clone")) {
       op.receiver = candidate;
       op.result = owner;
+      op.builtin = BuiltinKind::Clone;
     } else if (name == "len" && (owner->isArray() || owner->isVec())) {
       op.receiver = candidate;
       op.result = Type::makeUSize();
+      op.builtin =
+          owner->isArray() ? BuiltinKind::ArrayLen : BuiltinKind::VecLen;
     } else if (name == "is_empty" && owner->isVec()) {
       op.receiver = candidate;
       op.result = Type::makeBool();
+      op.builtin = BuiltinKind::VecIsEmpty;
     }
   } else if (kind == ReceiverKind::MutableReference && owner->isVec()) {
     if (name == "push") {
       op.receiver = candidate;
       op.result = Type::makeUnit();
       op.parameters.push_back(owner->elementType());
+      op.builtin = BuiltinKind::VecPush;
     } else if (name == "remove") {
       op.receiver = candidate;
       op.result = owner->elementType();
       op.parameters.push_back(Type::makeUSize());
+      op.builtin = BuiltinKind::VecRemove;
     }
   }
   return op;
